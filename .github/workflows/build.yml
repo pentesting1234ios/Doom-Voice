@@ -1,0 +1,51 @@
+name: Build Doom Voice APK
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Unzip project
+        run: unzip -o DoomVoice.zip
+
+      - name: Install Android SDK parts
+        run: yes | sdkmanager --install "platforms;android-34" "build-tools;34.0.0"
+
+      - name: Build APK
+        working-directory: DoomVoice
+        run: |
+          BT="$ANDROID_HOME/build-tools/34.0.0"
+          JAR="$ANDROID_HOME/platforms/android-34/android.jar"
+          mkdir -p obj out
+          javac --release 8 -classpath "$JAR" -d obj src/com/doom/voice/MainActivity.java
+          "$BT/d8" --release --lib "$JAR" --output out obj/com/doom/voice/*.class
+          "$BT/aapt2" link -o unsigned.apk -I "$JAR" --manifest AndroidManifest.xml -A assets --min-sdk-version 23 --target-sdk-version 34
+          (cd out && zip -j ../unsigned.apk classes.dex)
+          "$BT/zipalign" -f -p 4 unsigned.apk aligned.apk
+          keytool -genkey -keystore key.jks -alias k -keyalg RSA -keysize 2048 -validity 10000 -storepass doom123 -keypass doom123 -dname "CN=Doom"
+          "$BT/apksigner" sign --ks key.jks --ks-pass pass:doom123 --key-pass pass:doom123 --out DoomVoice.apk aligned.apk
+          ls -l DoomVoice.apk
+
+      - name: Upload APK as artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: DoomVoice-apk
+          path: DoomVoice/DoomVoice.apk
+
+      - name: Publish APK as a release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "v${{ github.run_number }}" DoomVoice/DoomVoice.apk --title "Doom Voice build ${{ github.run_number }}" --notes "Download DoomVoice.apk below."
